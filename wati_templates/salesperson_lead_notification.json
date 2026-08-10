@@ -1,0 +1,64 @@
+{
+  "_comment": [
+    "Phase 3 deliverable: the NEW WATI template needed for salesperson lead",
+    "routing (Indihomes_WATI_Salesperson_Routing_Implementation_Plan.docx",
+    "section 8, 'WATI Notification Design'). Submit this via WATI Dashboard",
+    "> Broadcast > Message Templates > Create Template (or the equivalent",
+    "Template API) for Meta/WhatsApp approval BEFORE flipping WATI_DRY_RUN=",
+    "false in indihomes-lead-routing-service.",
+    "",
+    "Salespeople have not messaged the bot first, so there is no open 24h",
+    "session window - an APPROVED business-initiated template is required,",
+    "not a plain session message. This is a UTILITY template (order/",
+    "notification update to a business's own staff, not marketing), which",
+    "is the category most likely to get fast approval and the lowest per-",
+    "message cost tier.",
+    "",
+    "Variable positions ({{1}}..{{5}}) map 1:1 to the parameter names built",
+    "in app/services/wati_service.py::_build_parameters() - property_name,",
+    "lead_name, configuration, budget, possession, in that order. Keep both",
+    "in sync if this body ever changes."
+  ],
+
+  "template_name": "salesperson_lead_notification1",
+  "category": "UTILITY",
+  "language": "en",
+  "header": {
+    "type": "TEXT",
+    "text": "New Lead - {{1}}"
+  },
+  "body": {
+    "text": "Hi! You have a new lead interested in {{1}}.\n\nName: {{2}}\nConfiguration: {{3}}\nBudget: {{4}}\nPossession: {{5}}\n\nPlease follow up as soon as possible.",
+    "example": {
+      "header_text": ["38 Avenue"],
+      "body_text": [
+        ["38 Avenue", "Rituja", "2BHK", "1Cr - 2Cr", "Near possession"]
+      ]
+    }
+  },
+  "footer": {
+    "text": "Indihomes Lead Routing"
+  },
+  "buttons": [],
+
+  "wati_parameters_shape": {
+    "_comment": "Exact shape app/services/wati_service.py sends to POST /api/v2/sendTemplateMessage",
+    "template_name": "salesperson_lead_notification1",
+    "broadcast_name": "salesperson_lead_notification1",
+    "parameters": [
+      { "name": "property_name", "value": "38 Avenue" },
+      { "name": "lead_name", "value": "Rituja" },
+      { "name": "configuration", "value": "2BHK" },
+      { "name": "budget", "value": "1Cr - 2Cr" },
+      { "name": "possession", "value": "Near possession" }
+    ]
+  },
+
+  "approval_checklist": [
+    "Submit for WhatsApp/Meta template approval via WATI Dashboard - approval typically takes minutes to ~24h.",
+    "Confirm the exact approved variable ORDER matches _build_parameters() in app/services/wati_service.py - WATI substitutes positionally ({{1}}, {{2}}, ...), a mismatch here silently scrambles the message, not an error.",
+    "Confirm which WATI tenant/account should own this template - may be the same account as Phase 1/Phase 2, or a separate salesperson-facing account; set WATI_API_ENDPOINT / WATI_API_KEY in .env accordingly.",
+    "Once approved, set WATI_TEMPLATE_NAME in .env to whatever name WATI actually approved it under (it may append a version suffix).",
+    "Test with WATI_DRY_RUN=true first and read the logged payload before ever setting WATI_DRY_RUN=false."
+  ]
+}
