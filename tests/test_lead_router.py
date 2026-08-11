@@ -56,8 +56,8 @@ async def test_multiple_projects_different_salespeople_never_reuses_salesperson(
 
     sent_to = []
 
-    async def fake_send(phone, property_name, **kwargs):
-        sent_to.append((phone, property_name))
+    async def fake_send(phone, **kwargs):
+        sent_to.append(phone)
         return {"ok": True, "dry_run": True, "provider_message_id": None, "error": None}
 
     monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
@@ -70,12 +70,9 @@ async def test_multiple_projects_different_salespeople_never_reuses_salesperson(
     by_code = {n.project_code: n for n in response.notifications}
     assert by_code["INV_GW_552"].sales_person == "Krutika"
     assert by_code["INV_KDE_608"].sales_person == "Arpit"
-    # Each project's salesperson got exactly their own project's phone -
-    # no cross-contamination / reuse of the first salesperson.
-    assert sent_to == [
-        ("919769235443", "38 Avenue"),
-        ("919876500000", "Kandivali Heights"),
-    ]
+    # Each project's own salesperson got their own project's send - no
+    # cross-contamination / reuse of the first salesperson's number.
+    assert sent_to == ["919769235443", "919876500000"]
 
 
 @pytest.mark.asyncio
@@ -300,12 +297,12 @@ async def test_audit_log_never_stores_full_phone_numbers(monkeypatch, tmp_path):
 
     data = json.loads(raw_log_text)
     record = data["requests"]["direct_website:lead-mask-1"]
-    assert record["leadPhoneLast4"] == "...3210"
-    assert record["notifications"][0]["salesPersonNumberMasked"] == "...5443"
+    assert record["leadPhoneLast4"] == "****3210"
+    assert record["notifications"][0]["salesPersonNumberMasked"] == "****5443"
 
     # The API RESPONSE must also be masked (see lead_router.py docstring -
     # both chatbot callers log response bodies on non-2xx/207 outcomes).
-    assert response.notifications[0].sales_person_number == "...5443"
+    assert response.notifications[0].sales_person_number == "****5443"
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,6 @@ def test_is_valid_phone_false_wrong_length():
 
 
 def test_mask_phone():
-    assert mask_phone("919876543210") == "...3210"
+    assert mask_phone("919876543210") == "****3210"
     assert mask_phone("") == ""
-    assert mask_phone("12") == "...."
+    assert mask_phone("12") == "****"

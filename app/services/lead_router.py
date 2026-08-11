@@ -171,14 +171,17 @@ async def route_lead(req: SaveAndRouteRequest, idempotency_header: str | None) -
         # This is the ONLY place the full, unmasked salesperson number
         # is ever used - passed straight to the WATI client for the
         # actual send, never assigned to a variable that gets logged or
-        # persisted.
+        # persisted. `phone` (the CUSTOMER's own number, also unmasked
+        # here) is passed through too - wati_service masks it internally
+        # right before building the message content (Client Name/Mobile
+        # No template change, 2026-08-11) - never mask it here first, or
+        # wati_service would double-mask an already-masked string.
         send_result = await wati_service.send_salesperson_notification(
             phone=project.sales_person_number,
-            property_name=project.property_name,
-            lead_name=req.name or "",
+            client_name=req.name or "",
+            client_phone_raw=phone,
             configuration=req.configuration or "",
             budget=req.budget or "",
-            possession=req.possession_pref or "",
         )
 
         if send_result["ok"]:

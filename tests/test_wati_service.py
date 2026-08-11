@@ -21,14 +21,13 @@ async def test_dry_run_does_not_call_http(monkeypatch):
         return {}
 
     monkeypatch.setattr(wati_service, "_send_template", fake_send_template)
-    # is_dry_run() defaults True with no env override
     result = await wati_service.send_salesperson_notification(
-        phone="919876543210", property_name="38 Avenue", lead_name="Rituja",
-        configuration="2BHK", budget="1Cr-2Cr", possession="Near possession",
+        phone="919876543210", client_name="Rituja", client_phone_raw="919876500000",
+        configuration="2BHK", budget="1Cr-2Cr",
     )
     assert result["ok"] is True
     assert result["dry_run"] is True
-    assert called["n"] == 0  # no HTTP call made
+    assert called["n"] == 0
 
 
 @pytest.mark.asyncio
@@ -36,14 +35,7 @@ async def test_exact_template_variables_and_recipient(monkeypatch):
     monkeypatch.setenv("WATI_DRY_RUN", "false")
     monkeypatch.setenv("WATI_API_ENDPOINT", "live-mt-server.wati.io/12345")
     monkeypatch.setenv("WATI_API_KEY", "Bearer test-key")
-    # Pinned explicitly rather than relying on the class default - a real
-    # local .env legitimately sets this to whatever WATI actually approved
-    # the template as (e.g. "salesperson_lead_notification1"), and this
-    # test must assert its OWN expectation regardless of that, not
-    # whatever the default happens to be. conftest.py also disables
-    # reading the real .env during tests, but pinning here documents the
-    # intent directly at the point of assertion.
-    monkeypatch.setenv("WATI_TEMPLATE_NAME", "salesperson_lead_notification")
+    monkeypatch.setenv("WATI_TEMPLATE_NAME", "salesperson_lead_notification2")
     get_settings.cache_clear()
 
     captured = {}
@@ -57,29 +49,23 @@ async def test_exact_template_variables_and_recipient(monkeypatch):
     monkeypatch.setattr(wati_service, "_send_template", fake_send_template)
 
     result = await wati_service.send_salesperson_notification(
-        phone="919876543210", property_name="38 Avenue", lead_name="Rituja",
-        configuration="2BHK", budget="1Cr-2Cr", possession="Near possession",
+        phone="919876543210", client_name="Rituja", client_phone_raw="919876500000",
+        configuration="2BHK", budget="1Cr-2Cr",
     )
 
     assert result["ok"] is True
     assert result["provider_message_id"] == "wati-msg-1"
-    assert captured["phone"] == "919876543210"
-    assert captured["template_name"] == "salesperson_lead_notification"
-    # Exact order AND exact "name" values matter - the approved template
-    # uses NUMBERED placeholders ({{1}}..{{5}}), not named ones, and WATI
-    # matches "name" against the literal placeholder text. Sending
-    # descriptive names like "property_name" here (instead of "1") was a
-    # real bug that passed every unit test but failed every real send
-    # with a generic 400 - see wati_service.py's _build_parameters()
-    # docstring and claude.md, "WATI template parameter name bug", for
-    # the full story. Do not change these back to descriptive names
-    # without a real send confirming it first.
+    assert captured["phone"] == "919876543210"  # recipient = salesperson's number, unmasked (real WATI target)
+    assert captured["template_name"] == "salesperson_lead_notification2"
+    # 4 variables now, "1".."4" - Client Name, Mobile No (MASKED customer
+    # number, not the salesperson's), Looking For, Budget. The customer
+    # phone passed in (919876500000) must appear masked in the message
+    # content itself, never in full.
     assert captured["parameters"] == [
-        {"name": "1", "value": "38 Avenue"},
-        {"name": "2", "value": "Rituja"},
+        {"name": "1", "value": "Rituja"},
+        {"name": "2", "value": "****0000"},
         {"name": "3", "value": "2BHK"},
         {"name": "4", "value": "1Cr-2Cr"},
-        {"name": "5", "value": "Near possession"},
     ]
 
 
@@ -98,8 +84,8 @@ async def test_not_configured_returns_failed_without_calling_http(monkeypatch):
     monkeypatch.setattr(wati_service, "_send_template", fake_send_template)
 
     result = await wati_service.send_salesperson_notification(
-        phone="919876543210", property_name="X", lead_name="Y",
-        configuration="", budget="", possession="",
+        phone="919876543210", client_name="Y", client_phone_raw="919876500000",
+        configuration="", budget="",
     )
     assert result["ok"] is False
     assert result["error"] == "wati_not_configured"
@@ -121,8 +107,8 @@ async def test_wati_http_failure_returns_failed_result(monkeypatch):
     monkeypatch.setattr(wati_service, "_send_template", fake_send_template)
 
     result = await wati_service.send_salesperson_notification(
-        phone="919876543210", property_name="X", lead_name="Y",
-        configuration="", budget="", possession="",
+        phone="919876543210", client_name="Y", client_phone_raw="919876500000",
+        configuration="", budget="",
     )
     assert result["ok"] is False
     assert "http_500" in result["error"]
@@ -130,15 +116,11 @@ async def test_wati_http_failure_returns_failed_result(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_wati_retries_and_succeeds_on_second_attempt(monkeypatch):
-    """Exercises the REAL with_retry-wrapped _send_template (not mocked
-    out), proving a transient failure followed by a success is retried
-    rather than immediately reported as failed."""
     monkeypatch.setenv("WATI_DRY_RUN", "false")
     monkeypatch.setenv("WATI_API_ENDPOINT", "live-mt-server.wati.io/12345")
     monkeypatch.setenv("WATI_API_KEY", "Bearer test-key")
     get_settings.cache_clear()
 
-    # Speed up the retry backoff so the test doesn't actually sleep ~2s.
     import app.utils.retry as retry_module
     async def fast_sleep(_seconds):
         return None
@@ -173,15 +155,39 @@ async def test_wati_retries_and_succeeds_on_second_attempt(monkeypatch):
         async def post(self, url, json):
             call_count["n"] += 1
             if call_count["n"] == 1:
-                return FakeResponse(503)  # transient failure, should retry
+                return FakeResponse(503)
             return FakeResponse(200, {"id": "wati-msg-retry-success"})
 
     monkeypatch.setattr(wati_service.httpx, "AsyncClient", FakeAsyncClient)
 
     result = await wati_service.send_salesperson_notification(
-        phone="919876543210", property_name="X", lead_name="Y",
-        configuration="", budget="", possession="",
+        phone="919876543210", client_name="Y", client_phone_raw="919876500000",
+        configuration="", budget="",
     )
-    assert call_count["n"] == 2  # failed once, retried, succeeded
+    assert call_count["n"] == 2
     assert result["ok"] is True
     assert result["provider_message_id"] == "wati-msg-retry-success"
+
+
+@pytest.mark.asyncio
+async def test_missing_client_phone_masks_gracefully(monkeypatch):
+    """No customer phone at all (shouldn't normally happen - phone is
+    required on the request schema - but must degrade cleanly, not
+    crash, if it ever does)."""
+    captured = {}
+
+    async def fake_send_template(phone, template_name, parameters):
+        captured["parameters"] = parameters
+        return {"id": "x"}
+
+    monkeypatch.setenv("WATI_DRY_RUN", "false")
+    monkeypatch.setenv("WATI_API_ENDPOINT", "live-mt-server.wati.io/12345")
+    monkeypatch.setenv("WATI_API_KEY", "Bearer test-key")
+    get_settings.cache_clear()
+    monkeypatch.setattr(wati_service, "_send_template", fake_send_template)
+
+    await wati_service.send_salesperson_notification(
+        phone="919876543210", client_name="Y", client_phone_raw="",
+        configuration="", budget="",
+    )
+    assert captured["parameters"][1]["value"] == "-"  # mask_phone("") == "" -> falls back to "-"

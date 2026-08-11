@@ -95,7 +95,7 @@ def test_valid_request_end_to_end(client, monkeypatch):
     body = r.json()
     assert body["success"] is True
     assert body["notifications"][0]["status"] == "sent"
-    assert body["notifications"][0]["sales_person_number"] == "...5443"  # masked in the response too
+    assert body["notifications"][0]["sales_person_number"] == "****5443"  # masked in the response too
 
 
 def test_health_endpoint_reports_idempotency_backend(client):

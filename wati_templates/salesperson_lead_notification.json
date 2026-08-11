@@ -1,64 +1,72 @@
 {
   "_comment": [
-    "Phase 3 deliverable: the NEW WATI template needed for salesperson lead",
-    "routing (Indihomes_WATI_Salesperson_Routing_Implementation_Plan.docx",
-    "section 8, 'WATI Notification Design'). Submit this via WATI Dashboard",
-    "> Broadcast > Message Templates > Create Template (or the equivalent",
-    "Template API) for Meta/WhatsApp approval BEFORE flipping WATI_DRY_RUN=",
-    "false in indihomes-lead-routing-service.",
+    "Phase 3 WATI template - CURRENT (v2, 2026-08-11). Supersedes the",
+    "original 5-field design in this file's history (property_name,",
+    "lead_name, configuration, budget, possession under",
+    "salesperson_lead_notification1) - replaced per a team product",
+    "decision to restructure around Client Name / Mobile No (masked) /",
+    "Looking For / Budget, plus a STATIC CP (Channel Partner) identity",
+    "block that is the same on every message and is NOT sent as",
+    "variables - it's literal text baked into the approved template body.",
+    "",
+    "IMPORTANT - this file documents intent; app/services/wati_service.py",
+    "is the source of truth for what actually gets sent. If they ever",
+    "disagree, trust the code and update this file, not the reverse.",
+    "",
+    "Submit via WATI Dashboard > Template Messages > Your Templates >",
+    "New Template Message, for Meta/WhatsApp approval BEFORE setting",
+    "WATI_DRY_RUN=false. Category UTILITY (order/notification update to",
+    "the business's own staff, not marketing).",
     "",
     "Salespeople have not messaged the bot first, so there is no open 24h",
-    "session window - an APPROVED business-initiated template is required,",
-    "not a plain session message. This is a UTILITY template (order/",
-    "notification update to a business's own staff, not marketing), which",
-    "is the category most likely to get fast approval and the lowest per-",
-    "message cost tier.",
+    "session window - an APPROVED business-initiated template is",
+    "required, not a plain session message.",
     "",
-    "Variable positions ({{1}}..{{5}}) map 1:1 to the parameter names built",
-    "in app/services/wati_service.py::_build_parameters() - property_name,",
-    "lead_name, configuration, budget, possession, in that order. Keep both",
-    "in sync if this body ever changes."
+    "Variable positions ({{1}}..{{4}}) map 1:1 to app/services/",
+    "wati_service.py::_build_parameters()'s four params, in that order:",
+    "client_name, client_mobile_masked, configuration, budget. WATI",
+    "matches the parameter \"name\" field against the LITERAL placeholder",
+    "text in the approved template - see claude.md, \"WATI template",
+    "parameter name bug\", for a real incident where sending descriptive",
+    "names (\"property_name\" etc) instead of \"1\".\"4\" against a",
+    "numbered-placeholder template caused every real send to fail with a",
+    "generic, unhelpful 400. Always use \"1\", \"2\", \"3\", \"4\" here to match."
   ],
 
-  "template_name": "salesperson_lead_notification1",
+  "template_name": "salesperson_lead_notification2",
   "category": "UTILITY",
-  "language": "en",
-  "header": {
-    "type": "TEXT",
-    "text": "New Lead - {{1}}"
-  },
+  "language": "en_US",
+  "header": null,
   "body": {
-    "text": "Hi! You have a new lead interested in {{1}}.\n\nName: {{2}}\nConfiguration: {{3}}\nBudget: {{4}}\nPossession: {{5}}\n\nPlease follow up as soon as possible.",
+    "text": "New site visit enquiry assigned to you\n\nClient Name: {{1}}\nMobile No: {{2}}\nLooking For: {{3}}\nBudget: {{4}}\n\nCP Name: Arpit Padhiyar\nCP Firm Name: Indihomes\nCP Location: Malad west\nCP Number: +91 81041 40704\nRemarks: shared all details",
     "example": {
-      "header_text": ["38 Avenue"],
       "body_text": [
-        ["38 Avenue", "Rituja", "2BHK", "1Cr - 2Cr", "Near possession"]
+        ["Ashwini Parab", "****0169", "1BHK/1RK", "90 Lacs"]
       ]
     }
   },
-  "footer": {
-    "text": "Indihomes Lead Routing"
-  },
+  "footer": null,
   "buttons": [],
 
   "wati_parameters_shape": {
-    "_comment": "Exact shape app/services/wati_service.py sends to POST /api/v2/sendTemplateMessage",
-    "template_name": "salesperson_lead_notification1",
-    "broadcast_name": "salesperson_lead_notification1",
+    "_comment": "Exact shape app/services/wati_service.py sends to POST /api/v2/sendTemplateMessage - \"name\" values are literal \"1\".\"4\", matching the template's numbered placeholders, NOT descriptive labels.",
+    "template_name": "salesperson_lead_notification2",
+    "broadcast_name": "salesperson_lead_notification2",
     "parameters": [
-      { "name": "property_name", "value": "38 Avenue" },
-      { "name": "lead_name", "value": "Rituja" },
-      { "name": "configuration", "value": "2BHK" },
-      { "name": "budget", "value": "1Cr - 2Cr" },
-      { "name": "possession", "value": "Near possession" }
+      { "name": "1", "value": "Ashwini Parab" },
+      { "name": "2", "value": "****0169" },
+      { "name": "3", "value": "1BHK/1RK" },
+      { "name": "4", "value": "90 Lacs" }
     ]
   },
 
+  "known_limitation": "Property name is NOT included anywhere in this template - a salesperson who owns multiple properties cannot tell which listing a given lead is about from this message alone. This was a deliberate product decision (2026-08-11) matching an explicit 4-field list from the team, not an oversight in code - but worth revisiting if it causes confusion in practice. Re-adding it would mean a 5th variable ({{5}}) and a new template version, same process as this one.",
+
   "approval_checklist": [
     "Submit for WhatsApp/Meta template approval via WATI Dashboard - approval typically takes minutes to ~24h.",
-    "Confirm the exact approved variable ORDER matches _build_parameters() in app/services/wati_service.py - WATI substitutes positionally ({{1}}, {{2}}, ...), a mismatch here silently scrambles the message, not an error.",
-    "Confirm which WATI tenant/account should own this template - may be the same account as Phase 1/Phase 2, or a separate salesperson-facing account; set WATI_API_ENDPOINT / WATI_API_KEY in .env accordingly.",
-    "Once approved, set WATI_TEMPLATE_NAME in .env to whatever name WATI actually approved it under (it may append a version suffix).",
-    "Test with WATI_DRY_RUN=true first and read the logged payload before ever setting WATI_DRY_RUN=false."
+    "Confirm the approved variable ORDER matches _build_parameters() in app/services/wati_service.py - WATI substitutes by matching the parameter \"name\" against the literal placeholder text, so use \"1\", \"2\", \"3\", \"4\" as the \"name\" values, not descriptive labels.",
+    "Once approved, set WATI_TEMPLATE_NAME=salesperson_lead_notification2 (or whatever exact name WATI approves it under) in both the local .env and the Azure App Service environment variables.",
+    "Test with a real send via scripts/send_test_notification.py to your OWN number first - dry-run alone will NOT catch a template/parameter mismatch, since dry-run never actually calls WATI (see claude.md's 2026-08-11 incident for why this specifically bit the previous template).",
+    "Only after a real test send renders correctly, consider WATI_DRY_RUN=false for production traffic."
   ]
 }

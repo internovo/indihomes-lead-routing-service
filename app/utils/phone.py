@@ -27,7 +27,17 @@ def is_valid_phone(digits: str) -> bool:
 
 
 def mask_phone(digits: str) -> str:
-    """Last 4 digits only, for logs - see README "Privacy / logging"."""
+    """Last 4 digits only - used both for internal logs/audit (see
+    README "Privacy / logging") AND, since the Client Name/Mobile No
+    template change, for the customer's masked number shown directly to
+    the salesperson in the WATI message itself (Phase 3 §2). One
+    convention, one function, used for both purposes deliberately - a
+    salesperson only ever needs the last 4 digits to identify which
+    conversation this is (they already have the customer's context from
+    "Client Name"); the full number is never sent to WATI as message
+    content, only ever used internally for the actual API call target
+    when the RECIPIENT is a salesperson (see wati_service.py) - the
+    customer's own number is never a message recipient."""
     if not digits:
         return ""
-    return f"...{digits[-4:]}" if len(digits) >= 4 else "...."
+    return f"****{digits[-4:]}" if len(digits) >= 4 else "****"

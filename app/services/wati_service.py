@@ -36,38 +36,38 @@ def is_dry_run() -> bool:
     return get_settings().wati_dry_run
 
 
-def _build_parameters(property_name: str, lead_name: str, configuration: str, budget: str, possession: str) -> list[dict]:
+def _build_parameters(client_name: str, client_mobile_masked: str, configuration: str, budget: str) -> list[dict]:
     """WATI's expected shape for template variables: [{"name": ..., "value": ...}].
 
     CRITICAL: "name" must be the literal placeholder text used inside
-    the approved template, not a descriptive label. The approved
-    template (WATI dashboard: Templates > salesperson_lead_notification1)
-    uses NUMBERED placeholders - "Property: {{1}}", "Lead: {{2}}",
-    "Configuration: {{3}}", "Budget: {{4}}", "Possession: {{5}}" - not
-    named ones like {{property_name}}. WATI matches "name" against the
-    literal placeholder text; sending "name": "property_name" against a
-    template that only has {{1}} leaves that slot unresolved, and WATI
-    rejects the whole send with a 400 ("Check your template, it cannot
-    have typos or blank text") rather than a helpful per-field error.
+    the approved template, not a descriptive label - see the 2026-08-11
+    incident in claude.md, "WATI template parameter name bug", for why
+    this burned a real send earlier. This template
+    (salesperson_lead_notification2) uses NUMBERED placeholders
+    {{1}}..{{4}} - "Client Name: {{1}}", "Mobile No: {{2}}",
+    "Looking For: {{3}}", "Budget: {{4}}" - so "name" here is "1"."4",
+    matching that convention exactly. Re-verify with a real send
+    (scripts/send_test_notification.py) any time this changes.
 
-    Confirmed by direct API test against the live approved template on
-    2026-08-11 - "1".."5" returns 200 and the message renders correctly
-    (see claude.md, "WATI template parameter name bug", for the full
-    debugging trail). Do not "clean this up" back to descriptive names
-    without re-testing against a real send first - see
-    scripts/send_test_notification.py.
+    Only 4 variables now, not 5 - the CP Name/CP Firm Name/CP
+    Location/CP Number/Remarks block, and the property name, are NOT
+    sent as variables. The CP block is literal static text baked into
+    the approved template body itself (Phase 3 product decision,
+    2026-08-11 - "this field remains the exact same"). Property name is
+    deliberately omitted per the same instruction's explicit 4-field
+    list, though a salesperson handling multiple properties won't be
+    able to tell which listing this is about from the message alone -
+    see claude.md if this needs revisiting.
 
-    If the template body is ever edited to use named placeholders
-    instead (e.g. {{property_name}}), these five "name" values must be
-    updated to match exactly - and re-verified with a real send before
-    trusting it, since a wrong name here fails SILENTLY as a generic
-    400, not a clear "unknown parameter" error."""
+    client_mobile_masked must already be masked (see app/utils/phone.py
+    mask_phone()) before being passed in here - this function does not
+    mask on your behalf, same privacy discipline as everywhere else in
+    this service (see lead_router.py's own docstring on this)."""
     return [
-        {"name": "1", "value": property_name or "(property)"},
-        {"name": "2", "value": lead_name or "(no name)"},
+        {"name": "1", "value": client_name or "(no name)"},
+        {"name": "2", "value": client_mobile_masked or "-"},
         {"name": "3", "value": configuration or "-"},
         {"name": "4", "value": budget or "-"},
-        {"name": "5", "value": possession or "-"},
     ]
 
 
@@ -95,26 +95,34 @@ async def _send_template(phone: str, template_name: str, parameters: list[dict])
 
 async def send_salesperson_notification(
     phone: str,
-    property_name: str,
-    lead_name: str,
+    client_name: str,
+    client_phone_raw: str,
     configuration: str,
     budget: str,
-    possession: str,
 ) -> dict:
     """Sends the salesperson notification template. Returns:
       {"ok": True/False, "dry_run": True/False, "provider_message_id": str|None, "error": str|None}
     Never raises - a WATI failure must produce a 'failed' notification
-    entry in the response, not a 500 back to the calling chatbot."""
+    entry in the response, not a 500 back to the calling chatbot.
+
+    `phone` is the RECIPIENT (the salesperson's number - the actual
+    WATI API call target). `client_phone_raw` is the CUSTOMER's number,
+    unmasked, passed through so this function can mask it consistently
+    right at the point of use (see app/utils/phone.py mask_phone()) -
+    never pass an already-masked value in here, and never log
+    `client_phone_raw` itself anywhere in this function."""
     settings = get_settings()
-    parameters = _build_parameters(property_name, lead_name, configuration, budget, possession)
+    client_mobile_masked = mask_phone(client_phone_raw)
+    parameters = _build_parameters(client_name, client_mobile_masked, configuration, budget)
 
     if is_dry_run():
-        # Phone masked here too (see README "Privacy / logging") - dry-run
-        # logs exist to let an operator review the TEMPLATE PAYLOAD
-        # (property/name/configuration/budget/possession) before going
-        # live, not to confirm the exact recipient number; the number
-        # itself is still what actually gets used for the real send once
-        # WATI_DRY_RUN=false.
+        # Recipient phone masked here too (see README "Privacy / logging") -
+        # dry-run logs exist to let an operator review the TEMPLATE
+        # PAYLOAD before going live, not to confirm the exact recipient
+        # number. Note parameters already contains the masked client
+        # number (client_mobile_masked) as intended message content, not
+        # as something being hidden from this log line - that value is
+        # SUPPOSED to be masked in the actual WhatsApp message too.
         logger.info(
             "[DRY-RUN] would send WATI template %r to %s with parameters=%s",
             settings.wati_template_name, mask_phone(phone), parameters,
