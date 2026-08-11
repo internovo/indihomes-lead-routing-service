@@ -38,15 +38,36 @@ def is_dry_run() -> bool:
 
 def _build_parameters(property_name: str, lead_name: str, configuration: str, budget: str, possession: str) -> list[dict]:
     """WATI's expected shape for template variables: [{"name": ..., "value": ...}].
-    Names here match the template variable names in
-    wati_templates/salesperson_lead_notification.json - keep both in
-    sync if the approved template body ever changes."""
+
+    CRITICAL: "name" must be the literal placeholder text used inside
+    the approved template, not a descriptive label. The approved
+    template (WATI dashboard: Templates > salesperson_lead_notification1)
+    uses NUMBERED placeholders - "Property: {{1}}", "Lead: {{2}}",
+    "Configuration: {{3}}", "Budget: {{4}}", "Possession: {{5}}" - not
+    named ones like {{property_name}}. WATI matches "name" against the
+    literal placeholder text; sending "name": "property_name" against a
+    template that only has {{1}} leaves that slot unresolved, and WATI
+    rejects the whole send with a 400 ("Check your template, it cannot
+    have typos or blank text") rather than a helpful per-field error.
+
+    Confirmed by direct API test against the live approved template on
+    2026-08-11 - "1".."5" returns 200 and the message renders correctly
+    (see claude.md, "WATI template parameter name bug", for the full
+    debugging trail). Do not "clean this up" back to descriptive names
+    without re-testing against a real send first - see
+    scripts/send_test_notification.py.
+
+    If the template body is ever edited to use named placeholders
+    instead (e.g. {{property_name}}), these five "name" values must be
+    updated to match exactly - and re-verified with a real send before
+    trusting it, since a wrong name here fails SILENTLY as a generic
+    400, not a clear "unknown parameter" error."""
     return [
-        {"name": "property_name", "value": property_name or "(property)"},
-        {"name": "lead_name", "value": lead_name or "(no name)"},
-        {"name": "configuration", "value": configuration or "-"},
-        {"name": "budget", "value": budget or "-"},
-        {"name": "possession", "value": possession or "-"},
+        {"name": "1", "value": property_name or "(property)"},
+        {"name": "2", "value": lead_name or "(no name)"},
+        {"name": "3", "value": configuration or "-"},
+        {"name": "4", "value": budget or "-"},
+        {"name": "5", "value": possession or "-"},
     ]
 
 

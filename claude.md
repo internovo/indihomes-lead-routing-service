@@ -90,13 +90,88 @@ Both integration points were functionally smoke-tested (not just
 syntax-checked) with mocked HTTP layers before being considered done -
 see each repo's own claude.md entry for what was exercised.
 
+## Deployed to Azure + WATI template parameter name bug (2026-08-11)
+
+**Deployed:** Azure App Service (`indihomes-lead-routing-service`, Linux,
+Python 3.11, Central India region, resource group
+`indihomes-lead-routing`), GitHub Actions CI/CD via a publish-profile
+secret (the identity-federation path in Azure's Deployment Center wizard
+never worked reliably - repeated "Cannot find User with name
+<numeric-id>" errors across multiple auth-type attempts, root cause
+never isolated; publish-profile + a hand-written workflow file was more
+reliable and is what's actually running). `COSMOS_CONNECTION_STRING`
+support (`app/services/cosmos_client_factory.py`) was added specifically
+because the bare `COSMOS_KEY` value kept getting corrupted on manual
+copy-paste into the Azure Portal's masked input field - a connection
+string is one self-contained copy-button value, much harder to
+partially-select by accident. Ended up NOT using the connection string
+in the end anyway (see below) - `COSMOS_ENDPOINT`+`COSMOS_KEY` set via
+Azure's "Advanced edit" (raw JSON) view proved the most reliable path
+once every other manual-field-edit approach kept silently not saving.
+
+**Bug found and fixed: WATI rejected every real send with a generic
+400** (`"Check your template, it cannot have typos or blank text"`),
+despite the payload being schema-valid and the template showing
+"Approved" in WATI's dashboard. Root cause: the actual approved
+template (`salesperson_lead_notification1`) uses NUMBERED placeholders -
+`Property: {{1}}`, `Lead: {{2}}`, `Configuration: {{3}}`,
+`Budget: {{4}}`, `Possession: {{5}}` - not named ones. WATI matches a
+template parameter's `"name"` field against the LITERAL placeholder
+text inside the approved template body. `_build_parameters()` was
+sending descriptive names (`"property_name"`, `"lead_name"`, etc.) that
+matched nothing in the actual template, so every slot silently failed
+to bind and WATI rejected the whole send.
+
+This bug was invisible to every layer of testing done before today:
+- The 62-test suite passed the whole time - it only ever asserted the
+  parameter *shape and order* were internally consistent, never checked
+  against a real approved template's actual placeholder syntax, because
+  no test in this repo has (or should have) a live WATI credential.
+- Dry-run mode "worked" perfectly the whole time - dry-run logs the
+  payload and returns success WITHOUT ever calling WATI, so a
+  malformed-for-the-real-template payload looks identical to a correct
+  one in every dry-run log line ever produced.
+- The direct `/save-and-route` API tests all showed `status: "sent"` -
+  because dry-run was still on for every one of those tests too.
+
+**This is exactly why `scripts/send_test_notification.py` exists** (see
+its own docstring) - it's the one path that bypasses `WATI_DRY_RUN`
+for a single controlled send to a safe test number, and it's what
+actually caught this. No amount of schema-level testing would have
+caught a template-content mismatch; only a real send against the real
+approved template could.
+
+**Fix:** `_build_parameters()` in `app/services/wati_service.py` now
+sends `"name": "1"` through `"name": "5"` instead of descriptive names -
+confirmed via direct API call returning `200` and a correctly-rendered
+WhatsApp message. `tests/test_wati_service.py`'s exact-parameters
+assertion updated to match and pinned with a comment explaining why,
+specifically so a future "cleanup" pass doesn't quietly revert this
+back to more-readable-but-wrong names without re-testing against a real
+send first.
+
+**Lesson for next time a template changes:** if the approved template
+body is ever edited to use named placeholders instead of numbered ones,
+`_build_parameters()`'s five `"name"` values need updating to match -
+and MUST be re-verified with a real send (`send_test_notification.py`
+to your own number) before trusting it, because a wrong name here fails
+as a generic, unhelpful 400 - not a clear "unknown parameter X" error
+that would point you at the actual problem.
+
 ## Still open (see README "What's still open before this can go fully
 live" for the full checklist)
 
-- Real Cosmos field verification (see "Field-name honesty" above).
-- WATI template approval for `salesperson_lead_notification` (spec is in
-  `wati_templates/salesperson_lead_notification.json`, ready to submit).
-- Real deployment: `LEAD_ROUTING_URL` / `LEAD_ROUTING_SHARED_SECRET` are
-  still blank placeholders in both chatbot repos' `.env` files - this
-  service and both hooks are wired but inert (silent no-op) until those
-  are filled in with a real deployed URL and a matching shared secret.
+- ~~Real Cosmos field verification~~ — done; `salesPerson`,
+  `salesPersonNumber`, `displayName` all confirmed against a real
+  document (`INV_GW_552`).
+- ~~WATI template approval~~ — done; `salesperson_lead_notification1` is
+  live and approved. Parameter names fixed to match its numbered
+  placeholders (see above).
+- ~~Deployment~~ — done; live on Azure App Service, both chatbots'
+  `LEAD_ROUTING_URL` pointed at it, both confirmed `configured, DRY-RUN`.
+- **Still open:** `WATI_DRY_RUN=false` has not been set anywhere yet -
+  the service is fully proven correct end-to-end (real Cosmos resolve,
+  real idempotency writes, real WATI send confirmed via the test
+  script) but still in dry-run for the actual `/save-and-route` path
+  used by both chatbots. Flipping this is the one remaining step
+  between "everything works" and "salespeople actually get notified."

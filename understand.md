@@ -114,3 +114,109 @@ directly from patterns Phase 1 and Phase 2 already trust.**
 `app/services/lead_router.py` and read `route_lead()` top to bottom -
 idempotency lookup, Cosmos resolution, the per-code send loop, and the
 200/207/404 status decision all live there, in the order they run.
+
+---
+
+## 7. Deployment reality check — what's actually still blocking this
+
+Section 5 already flagged the salesperson field names as unverified.
+This section is the fuller, more concrete picture, gathered while
+actually trying to get this service ready to go live.
+
+### It has never been deployed anywhere
+
+Both `Indihomes-chatbot-V1/.env` and `Indiihomes-chatbot-phase2/.env`
+have `LEAD_ROUTING_URL=http://127.0.0.1:8080` — a local-dev
+placeholder, not a real address. This service has a `Procfile` ready
+for exactly this (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`,
+the same pattern both chatbot repos already use on Railway), but has
+apparently only ever been run locally. Both chatbots' hooks into this
+service (§2's diagram) are therefore currently safe, silent no-ops in
+production — by design (a failed connection is caught and logged, not
+allowed to break the caller), but genuinely inert until this changes.
+
+### `.env` had real, concrete bugs — not just missing values
+
+Worth recording exactly what was found and fixed, since it's a good
+example of a class of bug that's easy to introduce and easy to miss:
+
+**A duplicated, self-contradicting block.** The file had been appended
+to rather than edited — two full copies of the WATI/Cosmos config
+block, back to back, with slightly different values in each copy. Since
+`.env` parsers use last-value-wins on duplicate keys, the file *looked*
+like it had two opinions but only ever actually behaved as one — and
+nobody could tell which one just by reading it top to bottom.
+
+**That ambiguity picked the WRONG template name.** The two copies had
+`WATI_TEMPLATE_NAME=salesperson_lead_notification1` (first) and
+`WATI_TEMPLATE_NAME=salesperson_lead_notification` (second, no `1`).
+The second one was the one actually in effect. Confirmed against the
+team: `salesperson_lead_notification1` (WITH the `1`) is the one WATI
+actually approved. **The effective config was sending the wrong
+template name** — which WATI would simply have rejected outright, not
+something that would have failed quietly.
+
+**A malformed URL, for the same duplication reason.**
+`app/services/wati_service.py` builds its request URL as:
+
+```python
+base_url = f"https://{settings.wati_api_endpoint.rstrip('/')}"
+```
+
+— it adds the scheme itself, so `WATI_API_ENDPOINT` must NOT already
+contain `https://`. The second (effective) copy in the duplicated block
+did contain it, which would have produced
+`https://https://live.wati.io/...` — a request that fails before it
+ever reaches WATI's servers.
+
+**A likely-wrong host, caught by cross-referencing the other two
+repos.** The value was `live.wati.io`; both `Indihomes-chatbot-V1` and
+`Indiihomes-chatbot-phase2` consistently use `live-mt-server.wati.io`
+for the exact same WATI account. One inconsistent host among three
+integrations that should all be hitting the same account is a strong
+signal of a typo, not a deliberate difference — corrected to match,
+but flagged as worth one real test call to confirm, since it wasn't
+independently verified against a live response.
+
+**The generalizable lesson:** a `.env` file with duplicate keys isn't
+just untidy — it's a file that can pass a casual read ("yeah, the
+template name is in there") while silently running on a *different*
+value than the one a human would point to. Worth a clean read-through
+of any `.env` that's been edited more than once, specifically checking
+for a key appearing twice.
+
+### The Cosmos field-name verification hit a real access wall
+
+Attempting to actually pull one real document (per §5's
+recommendation) to confirm `salesPerson`/`salesPersonNumber` surfaced a
+separate, infrastructure-level blocker: the Azure account available
+(`tech@internovo.in`) had `Reader` and an unrelated AI Search role —
+**neither includes Cosmos DB data-plane access.** `Reader` is a
+control-plane role (see that the account and its settings exist); it
+deliberately excludes the ability to read the data *inside* a
+container. Data Explorer failed with "Authorization header doesn't
+conform to the required format" — an auth-shape error, not a query
+error — which is the tell that this is a permissions problem, not
+anything wrong with the SQL being run.
+
+**The fix needs someone with Owner or User Access Administrator** on
+the subscription to either grant the `Cosmos DB Built-in Data Reader`
+role directly, or pull the one verification query themselves. Not
+resolved as of this writing — tracked in `claude.md`, not silently
+dropped.
+
+### The honest current status
+
+| Blocker | Status |
+|---|---|
+| Service deployed with a real URL | Not done — `.env`s in both chatbots still point at localhost |
+| `COSMOS_KEY` | Placeholder — no real Cosmos connection yet |
+| `salesPerson`/`salesPersonNumber` field names confirmed | Blocked on Cosmos data-plane access (see above) |
+| `WATI_TEMPLATE_NAME` | Fixed — confirmed `salesperson_lead_notification1` |
+| `WATI_API_ENDPOINT` | Fixed — corrected to match the host the other two repos use, not yet independently test-called |
+| `WATI_DRY_RUN` | Correctly still `true` — nothing above is safe to flip live yet |
+
+None of this is a code problem. `app/services/lead_router.py` and
+`wati_service.py` are both already correct, tested-in-design, and
+ready. What's missing is entirely operational: a deployment, a real
+key, and one confirmed read of a real Cosmos document.

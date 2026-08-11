@@ -65,14 +65,21 @@ async def test_exact_template_variables_and_recipient(monkeypatch):
     assert result["provider_message_id"] == "wati-msg-1"
     assert captured["phone"] == "919876543210"
     assert captured["template_name"] == "salesperson_lead_notification"
-    # Exact order matters - WATI substitutes template variables
-    # positionally in the approved template, not by name.
+    # Exact order AND exact "name" values matter - the approved template
+    # uses NUMBERED placeholders ({{1}}..{{5}}), not named ones, and WATI
+    # matches "name" against the literal placeholder text. Sending
+    # descriptive names like "property_name" here (instead of "1") was a
+    # real bug that passed every unit test but failed every real send
+    # with a generic 400 - see wati_service.py's _build_parameters()
+    # docstring and claude.md, "WATI template parameter name bug", for
+    # the full story. Do not change these back to descriptive names
+    # without a real send confirming it first.
     assert captured["parameters"] == [
-        {"name": "property_name", "value": "38 Avenue"},
-        {"name": "lead_name", "value": "Rituja"},
-        {"name": "configuration", "value": "2BHK"},
-        {"name": "budget", "value": "1Cr-2Cr"},
-        {"name": "possession", "value": "Near possession"},
+        {"name": "1", "value": "38 Avenue"},
+        {"name": "2", "value": "Rituja"},
+        {"name": "3", "value": "2BHK"},
+        {"name": "4", "value": "1Cr-2Cr"},
+        {"name": "5", "value": "Near possession"},
     ]
 
 
