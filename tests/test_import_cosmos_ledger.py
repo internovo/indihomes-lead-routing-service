@@ -47,6 +47,33 @@ def test_never_overwrites_a_local_entry_and_is_rerunnable(tmp_path):
     assert again == data
 
 
+def test_merges_the_app_service_local_ledger_too_keeping_the_better_record(tmp_path):
+    cosmos = tmp_path / "events.json"
+    cosmos.write_text(json.dumps([DOC, {**DOC, "id": "meta_ads:old", "idempotencyKey": "meta_ads:old",
+                                         "status": "processing", "createdAt": "2026-08-01T00:00:00Z"}]), encoding="utf-8")
+    local = tmp_path / "app_service_routing_log.json"
+    local.write_text(json.dumps({"requests": {
+        "meta_ads:old": {"id": "meta_ads:old", "status": "complete", "outcome": "all_sent", "updatedAt": "2026-08-01T00:01:00Z"},
+        "wati:new": {"id": "wati:new", "idempotencyKey": "wati:new", "status": "complete", "updatedAt": "2026-12-10T09:00:00Z"},
+    }}), encoding="utf-8")
+    state = tmp_path / "state"
+    args = ["--from", str(cosmos), "--from", str(local), "--state-dir", str(state)]
+    assert import_cosmos_ledger.main(args) == 0
+    data = json.loads((state / "routing_log.json").read_text(encoding="utf-8"))
+    assert sorted(data["requests"]) == ["meta_ads:abc", "meta_ads:old", "wati:new"]
+    assert data["requests"]["meta_ads:old"]["status"] == "complete"  # complete beats processing
+    before = (state / "routing_log.json").read_text(encoding="utf-8")
+    assert import_cosmos_ledger.main(args) == 0
+    assert (state / "routing_log.json").read_text(encoding="utf-8") == before
+
+
+def test_refuses_a_source_in_neither_format(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"something": 1}), encoding="utf-8")
+    assert import_cosmos_ledger.main(["--from", str(bad), "--state-dir", str(tmp_path / "state")]) == 2
+    assert not (tmp_path / "state").exists()
+
+
 def test_refuses_an_unparseable_local_file(tmp_path):
     code, _ = run(tmp_path, [DOC], existing="{not json")
     assert code == 1

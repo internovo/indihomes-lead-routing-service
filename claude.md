@@ -188,7 +188,7 @@ Code:
 - `/health` reports `project_source` and `project_source_configured`. The save-and-route 500 pre-check follows the active source.
 - The failure label is now `project_lookup_failed` (was `cosmos_lookup_failed`). Nothing parses it, and old ledger entries keep the old text.
 - `azure-cosmos` is never imported in propog mode (asserted). It stays in `requirements.txt` for `PROJECT_SOURCE=cosmos` and a Cosmos-backed ledger.
-- `scripts/import_cosmos_ledger.py` seeds `state/routing_log.json` from the exported `lead-routing-events` container.
+- `scripts/import_cosmos_ledger.py --from ... [--from ...]` builds `state/routing_log.json` from the exported Cosmos `lead-routing-events` container plus the App Service's own local `routing_log.json`. A key found in more than one keeps the better record: `complete` first, then the newest. Running it again changes nothing.
 - `.github/workflows/deploy.yml` now runs tests only. It no longer deploys to the App Service.
 
 ### Runbook: move to the VM (`indihomes-prod-az`, beside the bots)
@@ -198,12 +198,16 @@ Do it in order. Each step has its rollback.
 1. **Prerequisite:** propOG's compat API is live and answers with the token (propOG `.context/indihomes-retired.md`, steps 1–3). From the bots' VM:
    `curl -s -H "Authorization: Bearer $T" "http://172.16.0.4:3001/compat/indihomes/api/v1/project-sales-persons?codes=INV_GW_552"` returns `"success":true`.
 2. **Read (don't change) the App Service settings.** Azure Portal → `indihomes-lead-routing-service` → Environment variables. Note `COSMOS_LOG_CONTAINER`, `WATI_DRY_RUN`, `WATI_API_ENDPOINT`, `WATI_TEMPLATE_NAME` and `LEAD_ROUTING_SHARED_SECRET`. The VM gets the **same** `WATI_DRY_RUN`.
-3. **Carry the ledger over** (only if `COSMOS_LOG_CONTAINER` is set; the 11 Dec export suggests it is `lead-routing-events`, 19 documents, the latest from 2026-08-12).
-   - In Data Explorer, check the container still holds 19 documents. If it holds more, re-export that container first.
-   - Copy the export's `cosmos/indihomes-db/lead-routing-events.json` to the VM and run
-     `sudo -u leadrouting /opt/indihomes-lead-routing/.venv/bin/python scripts/import_cosmos_ledger.py --from <file> --state-dir /opt/indihomes-lead-routing/state`.
-   - Expect "19 added". Delete the copied file afterwards (it holds lead ids).
-   - Do this **before** step 6, so no old idempotency key can be routed twice.
+3. **Carry the ledger over.** This is always done, from two places, so that no old idempotency key can be routed twice:
+   - **Cosmos part, from the IndiHomes export** (it keeps working after Cosmos is gone): `cosmos/indihomes-db/lead-routing-events.json`, 19 documents, the latest from 2026-08-12.
+     - While Cosmos is still up, check in Data Explorer that the container still holds 19. If it holds more, re-export that container first.
+   - **The App Service's local ledger, if there is one:** `site/wwwroot/state/routing_log.json`. Download it read-only from Kudu (Portal → `indihomes-lead-routing-service` → Advanced Tools → Debug console, or `https://indihomes-lead-routing-service.scm.azurewebsites.net/api/vfs/site/wwwroot/state/routing_log.json`). If the file doesn't exist, the Cosmos part is the whole ledger.
+   - Copy both files to the VM (for example `/tmp/ledger/`), then run:
+     `cd /opt/indihomes-lead-routing && sudo -u leadrouting .venv/bin/python scripts/import_cosmos_ledger.py --from /tmp/ledger/lead-routing-events.json --from /tmp/ledger/routing_log.json --state-dir /opt/indihomes-lead-routing/state`
+     (Leave out the second `--from` if there was no local file.)
+   - Expect "lead-routing-events.json: 19 records, 19 new" plus the local file's count.
+   - **Run it again right after step 6** with a fresh download of the App Service file. That picks up anything the App Service routed until the bots moved; entries the VM has made meanwhile stay.
+   - Then delete `/tmp/ledger/` (it holds lead ids and masked phone digits).
    *Rollback:* delete `state/routing_log.json`.
 4. **Install** (as the bots were: `git archive` + `scp`, no CI deploy).
    - `sudo useradd --system --no-create-home --shell /usr/sbin/nologin leadrouting`.
