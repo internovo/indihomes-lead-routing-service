@@ -80,13 +80,13 @@ def test_cosmos_not_configured_returns_500(client, monkeypatch):
     assert "not configured" in r.json()["detail"].lower()
 
 
-def test_valid_request_end_to_end(client, monkeypatch):
+def test_valid_request_end_to_end(client, monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {"INV_GW_552": ResolvedProject(
             code="INV_GW_552", found=True, property_name="38 Avenue",
             sales_person="Krutika", sales_person_number="919769235443",
         )}
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
 
     r = client.post("/api/v1/leads/save-and-route",
                      json={"source": "direct_website", "phone": "9876543210", "project_codes": ["INV_GW_552"]},

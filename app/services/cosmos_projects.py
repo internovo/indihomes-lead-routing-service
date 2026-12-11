@@ -125,6 +125,15 @@ async def resolve_projects(project_codes: list[str]) -> dict[str, ResolvedProjec
     ):
         docs.append(item)
 
+    return results_from_docs(project_codes, docs, source="Cosmos properties container")
+
+
+def results_from_docs(project_codes: list[str], docs: list[dict], source: str) -> dict[str, ResolvedProject]:
+    """Turns project documents into one ResolvedProject per requested
+    code. Shared with propog_projects.py so both sources apply the same
+    not_found / needs_assignment rules. Each doc carries the keys the
+    Cosmos query aliases: code, salesPersonName, salesPersonNumber,
+    propertyNameField, displayName, buildingName."""
     by_code = {doc.get("code"): doc for doc in docs if doc.get("code")}
 
     results: dict[str, ResolvedProject] = {}
@@ -132,7 +141,7 @@ async def resolve_projects(project_codes: list[str]) -> dict[str, ResolvedProjec
         doc = by_code.get(requested_code)
         if doc is None:
             results[requested_code] = ResolvedProject(code=requested_code, found=False, reason="not_found")
-            logger.warning("Project code %s not found in Cosmos properties container", requested_code)
+            logger.warning("Project code %s not found in %s", requested_code, source)
             continue
 
         sales_person = (doc.get("salesPersonName") or "").strip()

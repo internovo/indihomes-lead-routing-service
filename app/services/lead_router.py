@@ -27,12 +27,18 @@ import uuid
 from app.repositories import routing_log
 from app.repositories.routing_log import ConfigurationError
 from app.schemas.leads import NotificationResult, SaveAndRouteRequest, SaveAndRouteResponse
-from app.services import cosmos_projects, wati_service
+from app.config import get_settings
+from app.services import cosmos_projects, propog_projects, wati_service
 from app.utils.idempotency import build_key
 from app.utils.logger import get_logger
 from app.utils.phone import mask_phone, normalize_phone
 
 logger = get_logger("lead_router")
+
+
+def _project_resolver():
+    """PROJECT_SOURCE picks the module, read per call (tests switch it)."""
+    return propog_projects if get_settings().project_source == "propog" else cosmos_projects
 
 
 async def route_lead(req: SaveAndRouteRequest, idempotency_header: str | None) -> tuple[SaveAndRouteResponse, int]:
@@ -111,15 +117,15 @@ async def route_lead(req: SaveAndRouteRequest, idempotency_header: str | None) -
         # project that was already successfully notified.
         codes_to_resolve = [c for c in project_codes if c not in already_sent_codes]
         if codes_to_resolve:
-            resolved = await cosmos_projects.resolve_projects(codes_to_resolve)
+            resolved = await _project_resolver().resolve_projects(codes_to_resolve)
     except Exception as exc:  # noqa: BLE001 - a Cosmos outage must degrade to a clean
         # per-code "failed" result (still recorded, still retryable on
         # the next call), never an unhandled 500 that also discards
         # whatever already succeeded in already_sent_codes.
-        logger.error("Cosmos project lookup failed while resolving %s: %s", project_codes, exc)
-        cosmos_lookup_error = str(exc)
+        logger.error("Project lookup (%s) failed while resolving %s: %s", get_settings().project_source, project_codes, exc)
+        project_lookup_error = str(exc)
     else:
-        cosmos_lookup_error = None
+        project_lookup_error = None
 
     notifications: list[NotificationResult] = []
     persisted_notifications: list[dict] = []
@@ -144,8 +150,11 @@ async def route_lead(req: SaveAndRouteRequest, idempotency_header: str | None) -
             persisted_notifications.append(_persisted_entry(result))
             continue
 
-        if cosmos_lookup_error is not None:
-            result = NotificationResult(project_code=code, status="failed", error=f"cosmos_lookup_failed: {cosmos_lookup_error}")
+        if project_lookup_error is not None:
+            # Was "cosmos_lookup_failed:" before propOG became a source. Old
+            # routing-log entries keep that text; nothing parses it, and the
+            # status ("failed") is what retries key on.
+            result = NotificationResult(project_code=code, status="failed", error=f"project_lookup_failed: {project_lookup_error}")
             notifications.append(result)
             persisted_notifications.append(_persisted_entry(result))
             continue

@@ -175,3 +175,100 @@ live" for the full checklist)
   script) but still in dry-run for the actual `/save-and-route` path
   used by both chatbots. Flipping this is the one remaining step
   between "everything works" and "salespeople actually get notified."
+
+## IndiHomes retired: propOG as the project source, move to the VM (2026-12-11)
+
+Branch `feat/indihomes-retirement`. **The runbook below is written, not run.** Nothing in Azure or on any server was changed.
+
+IndiHomes' Cosmos DB (`indihomes-db`) is being shut down. Its `properties` documents were imported into propOG's Postgres, and propOG serves the salesperson per project at `GET /compat/indihomes/api/v1/project-sales-persons?codes=A,B` (Bearer token).
+
+Code:
+- `PROJECT_SOURCE=propog|cosmos` (default `cosmos`: a deploy changes nothing until it is flipped). `propog` uses `app/services/propog_projects.py`: one request per batch, 10 s timeout, two retries on connection errors, timeouts and 5xx, none on 4xx. Same not_found / needs_assignment rules as Cosmos (`results_from_docs`, shared).
+- New settings: `PROJECT_SOURCE`, `PROPOG_COMPAT_URL`, `PROPOG_COMPAT_TOKEN` (= propOG's `INDIHOMES_COMPAT_TOKEN`), `PROPOG_COMPAT_TIMEOUT_SECONDS`.
+- `/health` reports `project_source` and `project_source_configured`. The save-and-route 500 pre-check follows the active source.
+- The failure label is now `project_lookup_failed` (was `cosmos_lookup_failed`). Nothing parses it, and old ledger entries keep the old text.
+- `azure-cosmos` is never imported in propog mode (asserted). It stays in `requirements.txt` for `PROJECT_SOURCE=cosmos` and a Cosmos-backed ledger.
+- `scripts/import_cosmos_ledger.py --from ... [--from ...]` builds `state/routing_log.json` from the exported Cosmos `lead-routing-events` container plus the App Service's own local `routing_log.json`. A key found in more than one keeps the better record: `complete` first, then the newest. Running it again changes nothing.
+- `.github/workflows/deploy.yml` now runs tests only. It no longer deploys to the App Service.
+
+### Runbook: move to the VM (`indihomes-prod-az`, beside the bots)
+
+Do it in order. Each step has its rollback.
+
+1. **Prerequisite:** propOG's compat API is live and answers with the token (propOG `.context/indihomes-retired.md`, steps 1–3). From the bots' VM:
+   `curl -s -H "Authorization: Bearer $T" "http://172.16.0.4:3001/compat/indihomes/api/v1/project-sales-persons?codes=INV_GW_552"` returns `"success":true`.
+2. **Read (don't change) the App Service settings.** Azure Portal → `indihomes-lead-routing-service` → Environment variables. Note `COSMOS_LOG_CONTAINER`, `WATI_DRY_RUN`, `WATI_API_ENDPOINT`, `WATI_TEMPLATE_NAME` and `LEAD_ROUTING_SHARED_SECRET`. The VM gets the **same** `WATI_DRY_RUN`.
+3. **Carry the ledger over.** This is always done, from two places, so that no old idempotency key can be routed twice:
+   - **Cosmos part, from the IndiHomes export** (it keeps working after Cosmos is gone): `cosmos/indihomes-db/lead-routing-events.json`, 19 documents, the latest from 2026-08-12.
+     - While Cosmos is still up, check in Data Explorer that the container still holds 19. If it holds more, re-export that container first.
+   - **The App Service's local ledger, if there is one:** `site/wwwroot/state/routing_log.json`. Download it read-only from Kudu (Portal → `indihomes-lead-routing-service` → Advanced Tools → Debug console, or `https://indihomes-lead-routing-service.scm.azurewebsites.net/api/vfs/site/wwwroot/state/routing_log.json`). If the file doesn't exist, the Cosmos part is the whole ledger.
+   - Copy both files to the VM (for example `/tmp/ledger/`), then run:
+     `cd /opt/indihomes-lead-routing && sudo -u leadrouting .venv/bin/python scripts/import_cosmos_ledger.py --from /tmp/ledger/lead-routing-events.json --from /tmp/ledger/routing_log.json --state-dir /opt/indihomes-lead-routing/state`
+     (Leave out the second `--from` if there was no local file.)
+   - Expect "lead-routing-events.json: 19 records, 19 new" plus the local file's count.
+   - **Run it again right after step 6** with a fresh download of the App Service file. That picks up anything the App Service routed until the bots moved; entries the VM has made meanwhile stay.
+   - Then delete `/tmp/ledger/` (it holds lead ids and masked phone digits).
+   *Rollback:* delete `state/routing_log.json`.
+4. **Install** (as the bots were: `git archive` + `scp`, no CI deploy).
+   - `sudo useradd --system --no-create-home --shell /usr/sbin/nologin leadrouting`.
+   - Code in `/opt/indihomes-lead-routing`, owned by root. `python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
+   - `mkdir state && chown leadrouting:leadrouting state`: the only writable path. The local ledger lives there.
+   - Env file `/etc/indihomes/lead-routing.env` (beside the bots' `v1.env` and `phase2.env`), `root:leadrouting`, mode `0640`:
+     ```
+     LEAD_ROUTING_SHARED_SECRET=<same as the bots>
+     PROJECT_SOURCE=propog
+     PROPOG_COMPAT_URL=http://172.16.0.4:3001/compat/indihomes/api/v1
+     PROPOG_COMPAT_TOKEN=<propOG INDIHOMES_COMPAT_TOKEN>
+     COSMOS_LOG_CONTAINER=
+     WATI_API_ENDPOINT=<as on the App Service>
+     WATI_API_KEY=<as on the App Service>
+     WATI_TEMPLATE_NAME=<as on the App Service>
+     WATI_DRY_RUN=<as on the App Service>
+     ENVIRONMENT=production
+     ```
+     (No Cosmos variables: in propog mode with a blank `COSMOS_LOG_CONTAINER`, nothing reads them.)
+   - `/etc/systemd/system/indihomes-lead-routing.service`:
+     ```ini
+     [Unit]
+     Description=IndiHomes lead routing service
+     After=network-online.target
+     Wants=network-online.target
+
+     [Service]
+     User=leadrouting
+     Group=leadrouting
+     WorkingDirectory=/opt/indihomes-lead-routing
+     EnvironmentFile=/etc/indihomes/lead-routing.env
+     ExecStart=/opt/indihomes-lead-routing/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080
+     Restart=on-failure
+     RestartSec=5
+     NoNewPrivileges=true
+     ProtectSystem=strict
+     ProtectHome=true
+     PrivateTmp=true
+     ReadWritePaths=/opt/indihomes-lead-routing/state
+
+     [Install]
+     WantedBy=multi-user.target
+     ```
+     One process only: the local ledger is not safe across replicas (README "Multi-instance").
+   - `sudo systemctl daemon-reload && sudo systemctl enable --now indihomes-lead-routing`.
+   *Rollback:* `systemctl disable --now indihomes-lead-routing`. Nothing points at it yet.
+5. **Check it.** `curl -s 127.0.0.1:8080/health` must show:
+   - `"project_source":"propog"`, `"project_source_configured":true`;
+   - `idempotency_backend` = LOCAL FILE;
+   - `wati_dry_run` equal to the App Service's.
+   Also check `journalctl -u indihomes-lead-routing` shows no traceback.
+6. **Point the bots at it.** Back up `/etc/indihomes/v1.env` and `/etc/indihomes/phase2.env`, then set `LEAD_ROUTING_URL=http://127.0.0.1:8080` in both (the shared secret is unchanged). Restart `indihomes-v1` and `indihomes-phase2` the usual way: only after 60 s with no nginx traffic. Each bot's `/health` must report lead routing `configured`.
+   *Rollback:* restore both env-file backups and restart. This only works while Cosmos is still up. Leads routed on the VM in between are not in the Cosmos ledger, so a retry of one of those could notify twice.
+7. **48 h clean** means:
+   - every new bot lead has a ledger entry with `sent` or `needs_assignment`;
+   - no `project_lookup_failed` in `journalctl -u indihomes-lead-routing`;
+   - `/health` unchanged.
+   Then the owner deletes, in Azure (not done here):
+   - App Service `indihomes-lead-routing-service`
+   - App Service plan `ASP-indihomesleadrouting-81f0`
+   - Managed identity `id-indihomes-lead-routing`
+   - Resource group `indihomes-lead-routing` (last, once empty)
+   - and the GitHub secret `AZURE_WEBAPP_PUBLISH_PROFILE`, now unused.
+   *Rollback:* none after deletion. That is why it waits 48 h.

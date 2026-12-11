@@ -5,6 +5,7 @@ convention as Indiihomes-chatbot-phase2/config.py - secrets never live
 in code.
 """
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     # --- Auth between the chatbot backends and this service ---
     lead_routing_shared_secret: str = ""
+
+    # --- Where project -> salesperson comes from ---
+    # IndiHomes' Cosmos DB is shut down (Dec 2026) and its projects now
+    # live in propOG. propog: GET {PROPOG_COMPAT_URL}/project-sales-persons
+    # (app/services/propog_projects.py). cosmos: the original direct query
+    # (cosmos_projects.py). Default cosmos so a deploy changes nothing until
+    # the env var is flipped; see claude.md "Cutover".
+    project_source: Literal["propog", "cosmos"] = "cosmos"
+    # e.g. http://172.16.0.4:3001/compat/indihomes/api/v1 (no trailing slash needed)
+    propog_compat_url: str = ""
+    # propOG's INDIHOMES_COMPAT_TOKEN.
+    propog_compat_token: str = ""
+    propog_compat_timeout_seconds: float = 10.0
 
     # --- Cosmos DB ---
     cosmos_endpoint: str = ""
@@ -78,10 +92,15 @@ class Settings(BaseSettings):
     # for the same reason). Stripping here fixes it everywhere at once:
     # this settings object is the single source every part of the
     # service reads these values from.
-    @field_validator("cosmos_key", "cosmos_connection_string", "wati_api_key", "lead_routing_shared_secret", mode="before")
+    @field_validator("cosmos_key", "cosmos_connection_string", "wati_api_key", "lead_routing_shared_secret", "propog_compat_token", mode="before")
     @classmethod
     def _strip_secret_whitespace(cls, v):
         return v.strip() if isinstance(v, str) else v
+
+    @field_validator("project_source", mode="before")
+    @classmethod
+    def _normalise_project_source(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
 
 
 @lru_cache

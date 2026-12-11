@@ -7,7 +7,7 @@ from fastapi import APIRouter, Header, HTTPException, Response
 from app.config import get_settings
 from app.repositories.routing_log import ConfigurationError
 from app.schemas.leads import SaveAndRouteRequest, SaveAndRouteResponse
-from app.services import lead_router
+from app.services import lead_router, propog_projects
 from app.services.cosmos_client_factory import is_cosmos_configured
 from app.utils.logger import get_logger
 
@@ -41,7 +41,10 @@ async def save_and_route(
         raise HTTPException(status_code=400, detail="phone is required")
 
     settings = get_settings()
-    if not is_cosmos_configured(settings):
+    if settings.project_source == "propog" and not propog_projects.is_configured(settings):
+        logger.error("PROJECT_SOURCE=propog but PROPOG_COMPAT_URL / PROPOG_COMPAT_TOKEN are not both set - cannot resolve any project")
+        raise HTTPException(status_code=500, detail="Routing service is not configured (propOG project lookup unavailable)")
+    if settings.project_source == "cosmos" and not is_cosmos_configured(settings):
         # Required Cosmos variables missing entirely - a clean 500 with
         # a safe, generic message, not a stack trace. See README
         # "Validate the complete flow" - this is the check that lets an

@@ -20,3 +20,33 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # specific value already explicitly sets it via monkeypatch.setenv(...).
 import app.config as _config_module  # noqa: E402
 _config_module.Settings.model_config["env_file"] = None
+
+
+# --- Both project sources ---------------------------------------------------
+# Router and route tests that fake the project lookup run once per
+# PROJECT_SOURCE: `use_resolver(fake)` installs the fake on the module that
+# source selects, and makes the OTHER module fail loudly if it is called.
+import pytest  # noqa: E402
+
+
+@pytest.fixture(params=["cosmos", "propog"])
+def project_source(request, monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setenv("PROJECT_SOURCE", request.param)
+    monkeypatch.setenv("PROPOG_COMPAT_URL", "http://propog.test/compat/indihomes/api/v1")
+    monkeypatch.setenv("PROPOG_COMPAT_TOKEN", "test-token")
+    get_settings.cache_clear()
+    yield request.param
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def use_resolver(project_source, monkeypatch):
+    from app.services import cosmos_projects, propog_projects
+    active, other = (propog_projects, cosmos_projects) if project_source == "propog" else (cosmos_projects, propog_projects)
+
+    async def wrong_resolver(codes):
+        raise AssertionError(f"{other.__name__} called while PROJECT_SOURCE={project_source}")
+
+    monkeypatch.setattr(other, "resolve_projects", wrong_resolver)
+    return lambda fake: monkeypatch.setattr(active, "resolve_projects", fake)

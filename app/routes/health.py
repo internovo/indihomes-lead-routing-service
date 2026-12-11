@@ -5,7 +5,7 @@ from fastapi import APIRouter
 
 from app.config import get_settings
 from app.repositories import routing_log
-from app.services import wati_service
+from app.services import propog_projects, wati_service
 from app.services.cosmos_client_factory import is_cosmos_configured
 
 router = APIRouter()
@@ -25,8 +25,13 @@ async def health():
         if routing_log.is_cosmos_backed()
         else "LOCAL FILE (dev/test fallback only - NOT safe for multiple instances/replicas)"
     )
+    project_source_configured = (
+        propog_projects.is_configured(settings) if settings.project_source == "propog" else cosmos_configured
+    )
     return {
         "status": "ok",
+        "project_source": settings.project_source,
+        "project_source_configured": project_source_configured,
         "cosmos": "configured" if cosmos_configured else "NOT CONFIGURED",
         "cosmos_auth_mode": cosmos_auth_mode,
         "cosmos_log_container": settings.cosmos_log_container or "not set",
