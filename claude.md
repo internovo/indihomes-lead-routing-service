@@ -209,7 +209,7 @@ Do it in order. Each step has its rollback.
    - `sudo useradd --system --no-create-home --shell /usr/sbin/nologin leadrouting`.
    - Code in `/opt/indihomes-lead-routing`, owned by root. `python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
    - `mkdir state && chown leadrouting:leadrouting state`: the only writable path. The local ledger lives there.
-   - Env file `/etc/indihomes-lead-routing.env`, `root:leadrouting`, mode `0640`:
+   - Env file `/etc/indihomes/lead-routing.env` (beside the bots' `v1.env` and `phase2.env`), `root:leadrouting`, mode `0640`:
      ```
      LEAD_ROUTING_SHARED_SECRET=<same as the bots>
      PROJECT_SOURCE=propog
@@ -234,7 +234,7 @@ Do it in order. Each step has its rollback.
      User=leadrouting
      Group=leadrouting
      WorkingDirectory=/opt/indihomes-lead-routing
-     EnvironmentFile=/etc/indihomes-lead-routing.env
+     EnvironmentFile=/etc/indihomes/lead-routing.env
      ExecStart=/opt/indihomes-lead-routing/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080
      Restart=on-failure
      RestartSec=5
@@ -255,8 +255,8 @@ Do it in order. Each step has its rollback.
    - `idempotency_backend` = LOCAL FILE;
    - `wati_dry_run` equal to the App Service's.
    Also check `journalctl -u indihomes-lead-routing` shows no traceback.
-6. **Point the bots at it.** In `/opt/indihomes-v1/.env` and `/opt/indihomes-phase2/.env` set `LEAD_ROUTING_URL=http://127.0.0.1:8080` (the shared secret is unchanged). Restart `indihomes-v1` and `indihomes-phase2` the usual way: only after 60 s with no nginx traffic. Each bot's `/health` must report lead routing `configured`.
-   *Rollback:* put back the App Service URL in both `.env` files and restart. This only works while Cosmos is still up. Leads routed on the VM in between are not in the Cosmos ledger, so a retry of one of those could notify twice.
+6. **Point the bots at it.** Back up `/etc/indihomes/v1.env` and `/etc/indihomes/phase2.env`, then set `LEAD_ROUTING_URL=http://127.0.0.1:8080` in both (the shared secret is unchanged). Restart `indihomes-v1` and `indihomes-phase2` the usual way: only after 60 s with no nginx traffic. Each bot's `/health` must report lead routing `configured`.
+   *Rollback:* restore both env-file backups and restart. This only works while Cosmos is still up. Leads routed on the VM in between are not in the Cosmos ledger, so a retry of one of those could notify twice.
 7. **48 h clean** means:
    - every new bot lead has a ledger entry with `sent` or `needs_assignment`;
    - no `project_lookup_failed` in `journalctl -u indihomes-lead-routing`;
