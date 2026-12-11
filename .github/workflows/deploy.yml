@@ -1,14 +1,20 @@
+name: Tests
 
-name: Deploy to Azure Web App
+# Tests only. This used to deploy to the Azure Web App
+# indihomes-lead-routing-service on every push to main. The service now runs
+# on the VM next to the bots (see claude.md "Move to the VM"), deployed by
+# hand like them, and the App Service is to be deleted. A push must never
+# deploy anywhere.
 
 on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 jobs:
-  build-and-deploy:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,8 +27,5 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Deploy to Azure Web App
-        uses: azure/webapps-deploy@v3
-        with:
-          app-name: indihomes-lead-routing-service
-          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+      - name: Run tests
+        run: python -m pytest -q
