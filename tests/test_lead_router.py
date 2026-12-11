@@ -18,7 +18,7 @@ def _isolate_routing_log(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_single_valid_project_sent_returns_200(monkeypatch):
+async def test_single_valid_project_sent_returns_200(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {"INV_GW_552": ResolvedProject(
             code="INV_GW_552", found=True, property_name="38 Avenue",
@@ -28,7 +28,7 @@ async def test_single_valid_project_sent_returns_200(monkeypatch):
     async def fake_send(**kwargs):
         return {"ok": True, "dry_run": True, "provider_message_id": None, "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -41,7 +41,7 @@ async def test_single_valid_project_sent_returns_200(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_multiple_projects_different_salespeople_never_reuses_salesperson(monkeypatch):
+async def test_multiple_projects_different_salespeople_never_reuses_salesperson(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {
             "INV_GW_552": ResolvedProject(
@@ -60,7 +60,7 @@ async def test_multiple_projects_different_salespeople_never_reuses_salesperson(
         sent_to.append(phone)
         return {"ok": True, "dry_run": True, "provider_message_id": None, "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552", "INV_KDE_608"])
@@ -76,11 +76,11 @@ async def test_multiple_projects_different_salespeople_never_reuses_salesperson(
 
 
 @pytest.mark.asyncio
-async def test_unknown_project_returns_404_when_its_the_only_code(monkeypatch):
+async def test_unknown_project_returns_404_when_its_the_only_code(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {"INV_UNKNOWN": ResolvedProject(code="INV_UNKNOWN", found=False, reason="not_found")}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_UNKNOWN"])
     response, http_status = await lead_router.route_lead(req, None)
@@ -91,7 +91,7 @@ async def test_unknown_project_returns_404_when_its_the_only_code(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_partial_success_returns_207(monkeypatch):
+async def test_partial_success_returns_207(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {
             "INV_GW_552": ResolvedProject(
@@ -104,7 +104,7 @@ async def test_partial_success_returns_207(monkeypatch):
     async def fake_send(**kwargs):
         return {"ok": True, "dry_run": True, "provider_message_id": None, "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552", "INV_UNKNOWN"])
@@ -116,7 +116,7 @@ async def test_partial_success_returns_207(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_missing_salesperson_assignment_needs_assignment_no_wati_call(monkeypatch):
+async def test_missing_salesperson_assignment_needs_assignment_no_wati_call(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {"INV_GW_552": ResolvedProject(
             code="INV_GW_552", found=True, property_name="38 Avenue",
@@ -129,7 +129,7 @@ async def test_missing_salesperson_assignment_needs_assignment_no_wati_call(monk
         called["n"] += 1
         return {"ok": True, "dry_run": True, "provider_message_id": None, "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -141,7 +141,7 @@ async def test_missing_salesperson_assignment_needs_assignment_no_wati_call(monk
 
 
 @pytest.mark.asyncio
-async def test_invalid_salesperson_number_needs_assignment(monkeypatch):
+async def test_invalid_salesperson_number_needs_assignment(monkeypatch, use_resolver):
     """Resolved project HAS a name but the number failed phone
     validation upstream in cosmos_projects - same needs_assignment path,
     no WATI call."""
@@ -157,7 +157,7 @@ async def test_invalid_salesperson_number_needs_assignment(monkeypatch):
     async def fake_send(**kwargs):
         called["n"] += 1
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -168,7 +168,7 @@ async def test_invalid_salesperson_number_needs_assignment(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_wati_failure_recorded_as_failed_status(monkeypatch):
+async def test_wati_failure_recorded_as_failed_status(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         return {"INV_GW_552": ResolvedProject(
             code="INV_GW_552", found=True, property_name="38 Avenue",
@@ -178,7 +178,7 @@ async def test_wati_failure_recorded_as_failed_status(monkeypatch):
     async def fake_send(**kwargs):
         return {"ok": False, "dry_run": False, "provider_message_id": None, "error": "http_500: server error"}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -190,22 +190,22 @@ async def test_wati_failure_recorded_as_failed_status(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cosmos_lookup_failure_produces_failed_status_not_a_crash(monkeypatch):
+async def test_cosmos_lookup_failure_produces_failed_status_not_a_crash(monkeypatch, use_resolver):
     async def fake_resolve(codes):
         raise RuntimeError("Cosmos connection refused")
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
     response, http_status = await lead_router.route_lead(req, None)  # must not raise
 
     assert response.notifications[0].status == "failed"
-    assert "cosmos_lookup_failed" in response.notifications[0].error
+    assert response.notifications[0].error.startswith("project_lookup_failed: ")
     assert http_status == 207
 
 
 @pytest.mark.asyncio
-async def test_repeated_request_same_idempotency_key_does_not_resend(monkeypatch):
+async def test_repeated_request_same_idempotency_key_does_not_resend(monkeypatch, use_resolver):
     send_calls = []
 
     async def fake_resolve(codes):
@@ -218,7 +218,7 @@ async def test_repeated_request_same_idempotency_key_does_not_resend(monkeypatch
         send_calls.append(kwargs)
         return {"ok": True, "dry_run": True, "provider_message_id": "msg-1", "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -236,7 +236,7 @@ async def test_repeated_request_same_idempotency_key_does_not_resend(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_concurrent_requests_same_idempotency_key_no_duplicate_send(monkeypatch):
+async def test_concurrent_requests_same_idempotency_key_no_duplicate_send(monkeypatch, use_resolver):
     """The end-to-end version of the routing_log-level concurrency test -
     two genuinely concurrent route_lead() calls for the SAME key must
     result in exactly one WATI send."""
@@ -254,7 +254,7 @@ async def test_concurrent_requests_same_idempotency_key_no_duplicate_send(monkey
         await asyncio.sleep(0.02)  # simulate real WATI latency
         return {"ok": True, "dry_run": True, "provider_message_id": "msg-concurrent", "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -271,7 +271,7 @@ async def test_concurrent_requests_same_idempotency_key_no_duplicate_send(monkey
 
 
 @pytest.mark.asyncio
-async def test_audit_log_never_stores_full_phone_numbers(monkeypatch, tmp_path):
+async def test_audit_log_never_stores_full_phone_numbers(monkeypatch, tmp_path, use_resolver):
     async def fake_resolve(codes):
         return {"INV_GW_552": ResolvedProject(
             code="INV_GW_552", found=True, property_name="38 Avenue",
@@ -281,7 +281,7 @@ async def test_audit_log_never_stores_full_phone_numbers(monkeypatch, tmp_path):
     async def fake_send(**kwargs):
         return {"ok": True, "dry_run": True, "provider_message_id": "msg-1", "error": None}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
     monkeypatch.setattr(lead_router.wati_service, "send_salesperson_notification", fake_send)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"])
@@ -306,7 +306,7 @@ async def test_audit_log_never_stores_full_phone_numbers(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_dry_run_end_to_end_uses_real_wati_service(monkeypatch):
+async def test_dry_run_end_to_end_uses_real_wati_service(monkeypatch, use_resolver):
     """Unlike the other tests, this one does NOT mock wati_service.send_
     salesperson_notification - it lets the real dry-run logic run, only
     mocking the Cosmos resolver, to prove the whole pipeline behaves
@@ -317,7 +317,7 @@ async def test_dry_run_end_to_end_uses_real_wati_service(monkeypatch):
             sales_person="Krutika", sales_person_number="919769235443",
         )}
 
-    monkeypatch.setattr(cosmos_projects, "resolve_projects", fake_resolve)
+    use_resolver(fake_resolve)
 
     req = SaveAndRouteRequest(source="direct_website", phone="9876543210", project_codes=["INV_GW_552"], name="Rituja")
     response, http_status = await lead_router.route_lead(req, None)
